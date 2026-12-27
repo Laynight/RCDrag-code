@@ -6,3 +6,6 @@ recursive-include models README.md .gitkeep
 recursive-include examples *.py
 recursive-include tests *.py
 recursive-include demo *.png *.pkl *.md
+
+recursive-include rcdrag *.js
+recursive-include tests *.cjs

@@ -1,3 +1,4 @@
+# Adapted from Laynight/RCDrag-code rcdrag/app.py, commit 2afff3634573cccfdba3f34a2d9783936e425598.
 from __future__ import annotations
 
 import inspect
@@ -8,7 +9,7 @@ from typing import Literal
 import gradio as gr
 from PIL import Image
 
-from .config import (
+from rcdrag.config import (
     DEFAULT_MODEL_KEY,
     DEFAULT_PIPELINE_KEY,
     MODEL_SPECS,
@@ -18,10 +19,10 @@ from .config import (
     preferred_model_source,
     resolve_models_root,
 )
-from .editor import EDITOR_HTML, build_editor_head
-from .geometry import decode_editor_payload, image_to_data_url, load_mappings
-from .model_manager import PipelineManager
-from .runtime import build_preview, run_edit
+from .point_app_editor import EDITOR_HTML, build_editor_head
+from rcdrag.geometry import decode_editor_payload, image_to_data_url, load_mappings
+from rcdrag.model_manager import PipelineManager
+from .point_app_runtime import build_preview, run_edit, prepare_current
 
 AppMode = Literal["research", "user"]
 
@@ -163,9 +164,11 @@ def create_demo(
         work_dir_value: str,
     ):
         if editor_payload_value:
-            original, _ = decode_editor_payload(editor_payload_value)
+            original, current_mappings, preview = prepare_current(editor_payload_value)
+            mappings_json_value = json.dumps(current_mappings)
         result, result_path_value = run_edit(
             manager,
+            editor_payload=editor_payload_value,
             pipeline_type=pipeline_type_value,
             model_id=model_id_value,
             control_method=method_value,
@@ -249,6 +252,10 @@ def create_demo(
             original_image = gr.State()
             selected_dir = gr.State("")
 
+        interaction = gr.Radio(choices=[("Rectangle transform", "rectangle"), ("Single-point drag", "point"),
+                                       ("Split-rectangle point drag", "split"),
+                                       ("Move by point drag", "move"), ("Rotate by point drag", "rotate")],
+                               value="rectangle", label="Editing interaction")
         work_dir = gr.Textbox(label="Current save directory", interactive=False)
 
         with gr.Row():
@@ -378,10 +385,22 @@ def create_demo(
                 ],
             )
 
+        def interaction_defaults(value, pipeline, method, shift):
+            if value in ("move", "rotate"):
+                return pipeline, method, method.upper() == "LIC"
+            if value == "point":
+                return "kontext", "LIC", True
+            return pipeline, method, shift
+
+        interaction.change(interaction_defaults,
+            inputs=[interaction, pipeline_type, method, ref_shift],
+            outputs=[pipeline_type, method, ref_shift],
+            js="(mode, ...rest) => { if (window.__rcdragPoint) window.__rcdragPoint.setMode(mode); else window.__rcdragPointMode = mode; return [mode, ...rest]; }")
         preview_button.click(
             preview_callback,
             inputs=[editor_payload, selected_dir],
             outputs=[reference_preview, mappings_json, work_dir, status],
+            js="(...args) => { window.__fabricDemo.syncData(); args[0] = document.querySelector('#fabric-data textarea').value; return args; }",
         )
         model_id.change(
             model_source_defaults,
@@ -414,6 +433,7 @@ def create_demo(
                 work_dir,
             ],
             outputs=[final_output, result_path, status],
+            js="(...args) => { window.__fabricDemo.syncData(); args[4] = document.querySelector('#fabric-data textarea').value; return args; }",
             concurrency_limit=1,
         )
 

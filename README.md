@@ -154,3 +154,29 @@ Only one large pipeline/model pair is kept resident. Changing either the pipelin
 ## License
 
 The source code is released under Apache-2.0. Third-party model weights, datasets, and libraries retain their original licenses and usage restrictions.
+# point_drag branch
+
+This branch integrates point editing into the existing `rcdrag/app.py` interface.
+The original repository layout and research/user launchers are preserved.
+Point controls and the JavaScript editor extension live in `rcdrag/`.
+
+Available editing modes include the original rectangle controls, single-point
+deformation, split-rectangle deformation, translation by point drag, and in-plane
+rotation by point drag. Each rectangle can have an independent rotation pivot,
+including a pivot outside its box but inside the image.
+
+Start the research interface with `python drag_mask_app_research.py`, or use
+`python examples/drag_point_app.py --help` for the additional point-demo options.
+Model and dataset locations can be supplied using the launcher arguments.
+Preview generation does not run the model; select **Run RCDrag inference** for
+model-generated results. Single-point deformation requires Kontext with LIC.
+
+Validation commands:
+
+```bash
+python -m unittest discover -s tests -p 'test_*.py' -v
+node tests/test_point_app_editor.cjs
+```
+
+The tests cover CPU geometry, native runtime contracts with a fake model, and
+editor state. They do not validate GPU inference or browser rendering.

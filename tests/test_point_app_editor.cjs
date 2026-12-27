@@ -1,0 +1,120 @@
+// Node-only state check for the Fabric single-point extension.
+const fs=require('fs'),path=require('path'),assert=require('assert');
+let boot;global.setInterval=fn=>(boot=fn,1);global.clearInterval=()=>{};
+const buttons=[];global.document={createElement:()=>({style:{}}),getElementById:()=>({append:(...args)=>buttons.push(...args)})};
+class Shape {constructor(props){Object.assign(this,props)} set(props){Object.assign(this,props)}}
+global.fabric={Circle:Shape,Line:class extends Shape{constructor(coords,props){super(props);this.coords=coords}}};
+const rect={cx:50,cy:50,w:60,h:60,angle:0,pairId:1,getCenterPoint(){return{x:this.cx,y:this.cy}},
+  getScaledWidth(){return this.w},getScaledHeight(){return this.h},set:Shape.prototype.set};
+const target=new Shape({pairId:1});let active=rect;
+const objects=new Set();
+const handlers={};const canvas={getActiveObject:()=>active,discardActiveObject:()=>{active=null},
+  getWidth:()=>300,getHeight:()=>300,
+  setActiveObject:o=>{active=o},requestRenderAll:()=>{},add:o=>objects.add(o),remove:o=>objects.delete(o),
+  on:(name,fn)=>{(handlers[name]??=[]).push(fn)},getPointer:e=>e};
+const emit=(name,x,y)=>handlers[name]?.forEach(fn=>fn({e:{x,y,button:0}}));
+let latest;global.window={fabric:global.fabric,__fabricDemo:{canvas,pairs:[{id:1,rect,target}],syncData(){
+  window.__rcdragPoint?.observeImage('image-A');latest=window.__rcdragPoint?.payload();
+}}};
+eval(fs.readFileSync(path.join(__dirname,'../rcdrag/point_editor_extension.js'),'utf8'));boot();
+const control=window.__rcdragPoint;
+assert.strictEqual(control.payload(),null);assert.strictEqual(target.visible,true);
+control.setMode('point');assert.strictEqual(rect.selectable,true);assert.strictEqual(target.visible,false);
+buttons[0].onclick();assert.strictEqual(rect.selectable,false);
+emit('mouse:down',50,50);emit('mouse:move',60,60);emit('mouse:up',60,60);
+assert.deepStrictEqual(latest.source,[50,50]);assert.deepStrictEqual(latest.target,[60,60]);
+buttons[0].onclick();assert.strictEqual(rect.selectable,true);
+rect.angle=30;rect.w=70;emit('object:modified');assert.strictEqual(latest.source,null);
+buttons[0].onclick();emit('mouse:down',50,50);emit('mouse:up',55,55);
+assert.strictEqual(latest.rect.angle,30);assert.strictEqual(latest.rect.w,70);
+control.observeImage('image-B');assert.strictEqual(control.payload().source,null);
+control.setMode('rectangle');assert.strictEqual(target.visible,true);assert.strictEqual(rect.selectable,true);
+assert.strictEqual(control.payload(),null);
+// Rotated local X is screen Y: diagonal screen movement must project correctly.
+rect.angle=90;rect.w=60;rect.h=60;
+control.setMode('split');buttons[0].onclick();
+emit('mouse:down',50,50);emit('mouse:move',54,70);
+assert.strictEqual(control.payload().source,null); // Partial gestures cannot be submitted.
+emit('mouse:up',54,70);
+assert.strictEqual(latest.method,'split');
+assert.deepStrictEqual(latest.source,[50,50]);assert.deepStrictEqual(latest.target,[54,70]);
+const effective=[...objects].find(o=>o.fill==='#16a34a');
+assert.ok(Math.abs(effective.left-50)<1e-8);assert.ok(Math.abs(effective.top-70)<1e-8);
+const cut=[...objects].find(o=>o.stroke==='#16a34a'&&o.strokeDashArray?.[0]===6);
+assert.ok(cut);assert.ok(Math.abs(cut.coords[1]-70)<1e-8);assert.ok(Math.abs(cut.coords[3]-70)<1e-8);
+assert.strictEqual([...objects].filter(o=>o.strokeDashArray?.[0]===6).length,9);
+assert.ok(buttons[2].textContent.includes('Local X'));
+emit('mouse:down',50,50);emit('mouse:up',30,53);
+assert.ok(buttons[2].textContent.includes('Local Y'));
+emit('mouse:down',50,50);emit('mouse:up',50,79);
+assert.ok(buttons[2].textContent.includes('more than 1'));
+assert.strictEqual([...objects].filter(o=>o.strokeDashArray?.[0]===6).length,0);
+buttons[1].onclick();assert.strictEqual(latest.source,null);assert.strictEqual(objects.size,0);
+control.setMode('point');buttons[0].onclick();emit('mouse:down',50,50);emit('mouse:up',55,65);
+assert.strictEqual(latest.method,undefined);assert.deepStrictEqual(latest.target,[55,65]);
+assert.strictEqual(objects.size,3); // Original point mode retains only arrow and two points.
+control.setMode('rectangle');assert.strictEqual(objects.size,0);assert.strictEqual(target.visible,true);
+console.log('PASS: original controls and point mode; split projections, rotated cuts, dashed targets, invalid cuts, mode restoration.');
+control.observeImage('multi-image');
+rect.angle=0;active=rect;control.setMode('split');buttons[0].onclick();
+emit('mouse:down',50,50);emit('mouse:up',50,60);
+const rect2={...rect,cx:150,pairId:2};
+const pair2={id:2,rect:rect2,target:new Shape({pairId:2})};
+window.__fabricDemo.pairs.push(pair2);
+buttons[0].onclick();active=rect2;emit('selection:updated');buttons[0].onclick();
+emit('mouse:down',150,50);emit('mouse:up',160,50);
+assert.strictEqual(latest.regions.length,2);
+assert.deepStrictEqual(latest.regions.map(r=>r.target),[[50,60],[160,50]]);
+assert.strictEqual([...objects].filter(o=>o.fill==='#ef4444').length,2);
+buttons[0].onclick();active=rect;emit('selection:updated');
+assert.deepStrictEqual(latest.source,[50,50]);assert.deepStrictEqual(latest.target,[50,60]);
+buttons[1].onclick();assert.strictEqual(latest.regions.length,1);assert.strictEqual(latest.regions[0].id,2);
+buttons[0].onclick();emit('mouse:down',50,50);emit('mouse:up',50,65);
+assert.strictEqual(latest.regions.length,2);
+buttons[0].onclick();rect.w=65;emit('object:modified');
+assert.deepStrictEqual(latest.regions.map(r=>r.id),[2]);
+window.__fabricDemo.pairs.splice(1,1);window.__fabricDemo.syncData();
+assert.strictEqual(latest.regions.length,0);
+control.observeImage('next-image');assert.strictEqual(control.payload().regions.length,0);
+console.log('PASS: independent rectangle drags, persistent points, simultaneous overlays, scoped clear/resize, deletion and image reset.');
+active=rect;control.setMode('move');buttons[0].onclick();
+emit('mouse:down',50,50);emit('mouse:up',120,80);
+assert.strictEqual(latest.method,'move');assert.deepStrictEqual(latest.regions[0].target,[120,80]);
+assert.strictEqual([...objects].filter(o=>o.stroke==='#16a34a'&&o.strokeDashArray?.[0]===6).length,4);
+control.setMode('rotate');assert.strictEqual(latest.regions.length,0);buttons[0].onclick();
+emit('mouse:down',50,50);emit('mouse:up',50,70);assert.strictEqual(latest.regions.length,0);
+emit('mouse:down',60,50);emit('mouse:up',50,80);
+assert.strictEqual(latest.method,'rotate');
+const rotatedPoint=[...objects].find(o=>o.fill==='#16a34a');
+assert.ok(Math.abs(rotatedPoint.left-50)<1e-8);assert.ok(Math.abs(rotatedPoint.top-60)<1e-8);
+control.setMode('move');assert.deepStrictEqual(latest.regions[0].target,[120,80]);
+window.__fabricDemo.pairs.push(pair2);active=rect2;emit('selection:updated');buttons[0].onclick();
+emit('mouse:down',150,50);emit('mouse:up',180,90);
+assert.strictEqual(latest.regions.length,2);
+control.setMode('rotate');assert.strictEqual(latest.regions.length,1);
+active=rect;emit('selection:updated');rect.angle=15;emit('object:modified');
+assert.strictEqual(latest.regions.length,0);
+control.setMode('move');assert.deepStrictEqual(latest.regions.map(r=>r.id),[2]);
+console.log('PASS: move outside source, rotate projection, center rejection, independent mode stores and multi-box rigid drags.');
+control.observeImage('pivot-test');rect.angle=0;active=rect;control.setMode('rotate');
+buttons[3].onclick();assert.strictEqual(latest.dragging,true);
+emit('mouse:down',30,50);emit('mouse:up',30,50);
+assert.strictEqual(latest.dragging,false);assert.strictEqual(latest.regions.length,0);
+emit('mouse:down',60,50);emit('mouse:up',30,110);
+assert.deepStrictEqual(latest.regions[0].pivot,[30,50]);
+const customEffective=[...objects].find(o=>o.fill==='#16a34a');
+assert.ok(Math.abs(customEffective.left-30)<1e-8);assert.ok(Math.abs(customEffective.top-80)<1e-8);
+const circle=[...objects].find(o=>o.stroke==='#94a3b8');
+assert.strictEqual(circle.left,30);assert.strictEqual(circle.top,50);
+// Second rectangle owns a separate pivot, including one outside its source box.
+buttons[0].onclick();active=rect2;emit('selection:updated');buttons[3].onclick();
+emit('mouse:down',100,50);emit('mouse:up',100,50);
+emit('mouse:down',150,50);emit('mouse:up',100,110);
+assert.deepStrictEqual(latest.regions.map(r=>r.pivot),[[30,50],[100,50]]);
+control.setMode('move');control.setMode('rotate');
+assert.deepStrictEqual(latest.regions.map(r=>r.pivot),[[30,50],[100,50]]);
+buttons[4].onclick();assert.deepStrictEqual(latest.regions.map(r=>r.id),[1]);
+buttons[0].onclick();emit('mouse:down',160,50);emit('mouse:up',150,80);
+assert.deepStrictEqual(latest.regions[1].pivot,[150,50]);
+control.observeImage('new-image');assert.strictEqual(control.payload().regions.length,0);
+console.log('PASS: custom and external pivots, independent box centers, mode persistence, reset and image clearing.');
